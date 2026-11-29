@@ -30,6 +30,7 @@ from litellm.proxy.guardrails.guardrail_hooks.ovalix.ovalix_caps import (
     plan_caps,
 )
 from litellm.proxy.guardrails.guardrail_hooks.ovalix.ovalix_extraction import FilePart
+from litellm.proxy.guardrails.guardrail_registry import InMemoryGuardrailHandler
 from litellm.types.guardrails import GuardrailEventHooks
 from litellm.types.utils import GenericGuardrailAPIInputs
 
@@ -1335,6 +1336,69 @@ def test_missing_application_id_fails_at_startup():
 def test_requested_hook_without_its_checkpoint_fails_at_startup(hook, checkpoints, missing):
     with pytest.raises(OvalixGuardrailMissingSecrets, match=missing):
         _pinned_guardrail(supported_event_hooks=[hook], **checkpoints)
+
+
+@pytest.fixture
+def guardrail_handler(monkeypatch):
+    """A guardrail registry of the test's own with strict modes; what it loaded leaves litellm's callbacks after."""
+    monkeypatch.setenv("LITELLM_STRICT_GUARDRAIL_MODES", "true")
+    handler: Final = InMemoryGuardrailHandler()
+    yield handler
+    for loaded in handler.list_in_memory_guardrails():
+        handler.delete_in_memory_guardrail(loaded["guardrail_id"])
+
+
+def _loaded_from_config(handler, litellm_params):
+    """The callback the proxy builds for a guardrail with these litellm_params in its config."""
+    guardrail: Final = handler.initialize_guardrail(
+        {"guardrail_name": "under-test", "litellm_params": litellm_params}, config_file_path=""
+    )
+    return handler.guardrail_id_to_custom_guardrail[guardrail["guardrail_id"]]
+
+
+def _ovalix_config(mode, **checkpoints):
+    return {
+        "guardrail": "ovalix",
+        "mode": mode,
+        "default_on": True,
+        "tracker_api_base": "https://t",
+        "tracker_api_key": "k",
+        "application_id": "app-1",
+        **checkpoints,
+    }
+
+
+_BOTH_HOOKS: Final = (GuardrailEventHooks.pre_call, GuardrailEventHooks.post_call)
+
+
+@pytest.mark.parametrize(
+    "checkpoints",
+    [
+        {"pre_checkpoint_id": "pre-1", "pre_tool_checkpoint_id": "pre-tool-1"},
+        {"post_checkpoint_id": "post-1", "pre_tool_checkpoint_id": "pre-tool-1"},
+        {"post_checkpoint_id": "post-1", "post_tool_checkpoint_id": "post-tool-1"},
+        {"pre_checkpoint_id": "pre-1", "file_checkpoint_id": "file-1"},
+        {"post_checkpoint_id": "post-1", "file_checkpoint_id": "file-1"},
+    ],
+)
+def test_a_tool_or_file_checkpoint_lets_the_guardrail_load_on_the_hook_it_is_inspected_in(
+    guardrail_handler, checkpoints
+):
+    guardrail: Final = _loaded_from_config(guardrail_handler, _ovalix_config(["pre_call", "post_call"], **checkpoints))
+
+    assert [guardrail.should_run_guardrail({}, hook) for hook in _BOTH_HOOKS] == [True, True]
+
+
+def test_a_post_tool_checkpoint_does_not_let_a_guardrail_without_a_response_checkpoint_load_on_post_call(
+    guardrail_handler,
+):
+    """Tool results only come in requests, so the post-tool-use checkpoint has nothing to inspect in a response."""
+    config: Final = _ovalix_config(
+        ["pre_call", "post_call"], pre_checkpoint_id="pre-1", post_tool_checkpoint_id="post-tool-1"
+    )
+
+    with pytest.raises(ValueError, match="post_call"):
+        _loaded_from_config(guardrail_handler, config)
 
 
 @pytest.mark.asyncio

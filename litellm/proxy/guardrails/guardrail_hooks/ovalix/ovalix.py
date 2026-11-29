@@ -425,7 +425,10 @@ class OvalixGuardrail(CustomGuardrail):
         )
 
     def _validated_event_hooks(self, requested: Sequence[GuardrailEventHooks]) -> list[GuardrailEventHooks]:
-        """Ensure required secrets and checkpoint IDs are set; return the requested hooks plus one per configured checkpoint."""
+        """Ensure required secrets and checkpoint IDs are set; return the requested hooks plus pre_call when a configured
+        checkpoint inspects requests and post_call when one inspects responses. Tool calls and files are inspected in
+        both, tool results only in requests.
+        """
         errors: Final = tuple(
             message
             for missing, message in (
@@ -451,13 +454,20 @@ class OvalixGuardrail(CustomGuardrail):
         if errors:
             raise OvalixGuardrailMissingSecrets("Missing Ovalix guardrail configuration errors: " + ". ".join(errors))
 
+        request_checkpoints: Final = (
+            self._pre_checkpoint_id,
+            self._pre_tool_checkpoint_id,
+            self._post_tool_checkpoint_id,
+            self._file_checkpoint_id,
+        )
+        response_checkpoints: Final = (self._post_checkpoint_id, self._pre_tool_checkpoint_id, self._file_checkpoint_id)
         auto_added: Final = tuple(
             hook
-            for configured, hook in (
-                (self._pre_checkpoint_id, GuardrailEventHooks.pre_call),
-                (self._post_checkpoint_id, GuardrailEventHooks.post_call),
+            for checkpoints, hook in (
+                (request_checkpoints, GuardrailEventHooks.pre_call),
+                (response_checkpoints, GuardrailEventHooks.post_call),
             )
-            if configured and hook not in requested
+            if any(checkpoints) and hook not in requested
         )
         return [*requested, *auto_added]
 
