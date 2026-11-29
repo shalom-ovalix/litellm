@@ -281,7 +281,7 @@ def test_a_client_metadata_object_does_not_switch_inspection_off(
 
     assert response.status_code == 400 and DENIAL in response.text, response.text
     assert rig.provider.drain() == ()
-    assert _checkpoint_actors(rig) == ["unknown"]
+    assert _checkpoint_actors(rig) == [rig.keys.user_id]
 
 
 def test_a_name_from_a_key_with_no_user_reaches_the_provider_anonymized(rig: Rig) -> None:

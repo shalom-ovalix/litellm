@@ -279,8 +279,14 @@ def _key_hash_prefix(key_hash: str) -> str:
 
 
 def _resolve_identity(data: Mapping[str, object]) -> str:
-    """The request's actor: the key's user email, user id, end-user id or key hash, whichever is set first."""
-    metadata: Final = _mapping_or_empty(data.get("metadata") or data.get("litellm_metadata"))
+    """The request's actor: the key's user email, user id, end-user id or key hash, whichever is set first.
+
+    They are read from `metadata` and `litellm_metadata` together, since on some routes the proxy writes them into
+    `litellm_metadata` and leaves the client's own `metadata` beside it.
+    """
+    metadata: Final = MappingProxyType(
+        {**_mapping_or_empty(data.get("metadata")), **_mapping_or_empty(data.get("litellm_metadata"))}
+    )
     named: Final = next(_named_identities(metadata), None)
     if named is not None:
         return named

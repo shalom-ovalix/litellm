@@ -953,7 +953,7 @@ async def test_actor_sent_to_tracker_is_raw_identifier_not_hash():
     "request_data",
     [
         {},
-        {"metadata": {"user_id": "client-chosen"}, "litellm_metadata": {"user_api_key_user_id": "uid-1"}},
+        {"metadata": {"user_id": "client-chosen"}, "litellm_metadata": {"headers": {"x-client": "1"}}},
     ],
 )
 async def test_request_with_no_user_field_sends_unknown_actor(request_data):
@@ -1034,6 +1034,34 @@ async def test_actor_is_the_first_user_field_set(metadata, actor):
 )
 async def test_identity_values_are_stripped_and_a_blank_one_counts_as_unset(metadata, actor):
     sent: Final = await _sent_identity({"metadata": metadata})
+
+    assert sent[0] == actor
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "request_data, actor",
+    [
+        (
+            {
+                "metadata": {"user_id": "claude-code-session"},
+                "litellm_metadata": {"user_api_key_user_email": "a@b.com", "user_api_key_hash": _KEY_HASH},
+            },
+            "a@b.com",
+        ),
+        (
+            {"metadata": {"user_id": "client-chosen"}, "litellm_metadata": {"user_api_key_hash": _KEY_HASH}},
+            "api-key:0123456789ab",
+        ),
+        (
+            {"metadata": {"user_api_key_hash": _KEY_HASH}, "litellm_metadata": {"headers": {"x-client": "1"}}},
+            "api-key:0123456789ab",
+        ),
+    ],
+)
+async def test_the_keys_identity_is_found_whichever_metadata_the_proxy_wrote_it_into(request_data, actor):
+    """/v1/messages and /v1/responses get it in litellm_metadata beside the client's metadata, chat in metadata."""
+    sent: Final = await _sent_identity(request_data)
 
     assert sent[0] == actor
 
