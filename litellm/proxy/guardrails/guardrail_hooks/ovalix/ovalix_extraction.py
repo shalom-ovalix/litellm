@@ -401,11 +401,15 @@ def tool_result_text_indices(structured_messages: Sequence[object] | None, texts
 
     The chat-completions guardrail flow builds ``texts`` and ``structured_messages`` from the
     same message list, so tool-role content lands in both and would otherwise be checked twice.
-    Other surfaces (e.g. Anthropic messages) build ``texts`` from a differently shaped payload,
-    so the mapping is only trusted when replaying it reproduces ``texts`` exactly; anything else
-    falls back to checking every text.
+    When replaying ``structured_messages`` reproduces ``texts`` exactly, the replayed tool-role
+    positions are the answer. Other surfaces can build ``texts`` from a differently shaped
+    payload, so otherwise a text is a tool result when it equals the text of a tool message,
+    a string content or each text block on its own.
     """
     origins: Final = tuple(_message_text_origins(structured_messages))
-    if tuple(text for text, _ in origins) != tuple(texts):
-        return frozenset()
-    return frozenset(index for index, (_, from_tool_result) in enumerate(origins) if from_tool_result)
+    if tuple(text for text, _ in origins) == tuple(texts):
+        return frozenset(index for index, (_, from_tool_result) in enumerate(origins) if from_tool_result)
+    tool_result_texts: Final = frozenset(
+        text for text, from_tool_result in origins if from_tool_result and isinstance(text, str)
+    )
+    return frozenset(index for index, text in enumerate(texts) if text in tool_result_texts)

@@ -424,13 +424,39 @@ def test_tool_result_text_indices_covers_every_text_block_of_a_tool_message():
     assert tool_result_text_indices(messages, ["ask", "a", "b"]) == frozenset({1, 2})
 
 
-def test_tool_result_text_indices_empty_when_texts_do_not_replay_messages():
+def test_tool_result_text_indices_match_by_content_when_texts_do_not_replay_messages():
     messages = [
         {"role": "user", "content": "ask"},
         {"role": "tool", "tool_call_id": "c1", "content": "result"},
     ]
-    assert tool_result_text_indices(messages, ["result"]) == frozenset()
+    assert tool_result_text_indices(messages, ["result"]) == frozenset({0})
+    assert tool_result_text_indices(messages, ["system prompt", "ask", "result"]) == frozenset({2})
     assert tool_result_text_indices(messages, ["ask", "tampered"]) == frozenset()
+
+
+def test_tool_result_text_indices_match_each_text_block_of_a_tool_message_on_its_own():
+    messages = [
+        {"role": "user", "content": "ask"},
+        {
+            "role": "tool",
+            "tool_call_id": "c1",
+            "content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}],
+        },
+    ]
+    assert tool_result_text_indices(messages, ["system prompt", "ask", "a", "b"]) == frozenset({2, 3})
+    assert tool_result_text_indices(messages, ["system prompt", "ask", "a\nb"]) == frozenset()
+
+
+def test_tool_result_text_indices_skip_a_tool_block_whose_text_is_not_a_string():
+    messages = [
+        {"role": "user", "content": "ask"},
+        {
+            "role": "tool",
+            "tool_call_id": "c1",
+            "content": [{"type": "text", "text": {"not": "text"}}, {"type": "text", "text": "result"}],
+        },
+    ]
+    assert tool_result_text_indices(messages, ["system prompt", "ask", "result"]) == frozenset({2})
 
 
 def test_tool_result_text_indices_skips_blank_tool_content_never_submitted_as_tool():

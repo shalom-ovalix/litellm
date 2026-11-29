@@ -1136,7 +1136,7 @@ async def test_every_checkpoint_payload_is_json_serializable():
     with patch.object(g._async_handler, "post", new=_post):
         await g.apply_guardrail(inputs=inputs, request_data={}, input_type="request", logging_obj=None)
     payloads = [json_lib.loads(body) for body in encoded]
-    assert sorted(p["data_type"] for p in payloads) == ["FILE", "TEXT", "TEXT", "TOOL", "TOOL", "TOOL"]
+    assert sorted(p["data_type"] for p in payloads) == ["FILE", "TEXT", "TOOL", "TOOL", "TOOL"]
     assert all(p["data"]["tool_input"] == {} for p in payloads if p["data_type"] == "TOOL")
 
 
@@ -1218,6 +1218,26 @@ async def test_texts_not_aligned_with_structured_messages_leaves_every_text_chec
         "follow up",
         "what is the weather",
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_tool_result_in_texts_that_do_not_replay_the_messages_is_checked_only_as_a_tool_result():
+    g: Final = _static_guardrail()
+    inputs: Final = GenericGuardrailAPIInputs(
+        texts=["be brief", "what is the weather", "sunny"],
+        structured_messages=[
+            {"role": "user", "content": "what is the weather"},
+            {"role": "assistant", "tool_calls": [{"id": "c1", "function": {"name": "get_weather"}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "sunny"},
+        ],
+    )
+    post, calls = _recording_post()
+
+    with patch.object(g._async_handler, "post", new=post):
+        await g.apply_guardrail(inputs=inputs, request_data={}, input_type="request", logging_obj=None)
+
+    assert ("TOOL", "sunny") in calls
+    assert [content for data_type, content in calls if data_type == "TEXT"] == ["what is the weather", "be brief"]
 
 
 def test_get_supported_event_hooks_lists_both():
