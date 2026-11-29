@@ -36,6 +36,12 @@ def _list_items(value: object) -> Sequence[object]:
 
 
 class FilePart(NamedTuple):
+    """A file of a call.
+
+    `size` is the decoded bytes it adds to the call size. A file over the file size limit adds none, so the tracker's
+    large-file handling decides it instead of the call size cap.
+    """
+
     name: str | None
     data: bytes | None
     mime_hint: str | None
@@ -56,10 +62,6 @@ def _split_data_url(value: str) -> tuple[str | None, str | None]:
     if not match.group("b64"):
         return mime, None
     return mime, value[match.end() :]
-
-
-def _decoded_size(cleaned: str) -> int:
-    return (len(cleaned) * 3) // 4 - cleaned[-2:].count("=")
 
 
 def _b64decode_or_none(payload: str) -> bytes | None:
@@ -84,12 +86,12 @@ def _inline_part(name: str | None, value: str, size_limit: int | None, message_i
     if not cleaned:
         return None
     if size_limit is not None and (len(cleaned) * 3) // 4 - 2 > size_limit:
-        return FilePart(name, None, mime_hint, True, True, message_index, size=_decoded_size(cleaned))
+        return FilePart(name, None, mime_hint, True, True, message_index)
     data: Final = _decoded_base64(cleaned)
     if data is None:
         return FilePart(name, None, mime_hint, True, False, message_index, undecodable=True)
     if size_limit is not None and len(data) > size_limit:
-        return FilePart(name, None, mime_hint, True, True, message_index, size=len(data))
+        return FilePart(name, None, mime_hint, True, True, message_index)
     return FilePart(name, data, mime_hint, True, False, message_index, size=len(data))
 
 

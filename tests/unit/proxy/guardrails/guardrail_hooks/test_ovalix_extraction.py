@@ -1,6 +1,8 @@
 import base64
 from typing import Final
 
+import pytest
+
 from litellm.proxy.guardrails.guardrail_hooks.ovalix.ovalix_extraction import (
     extract_file_parts_from_images,
     extract_file_parts_from_messages,
@@ -474,16 +476,14 @@ def test_a_decoded_file_counts_its_decoded_bytes():
     assert [part.size for part in parts] == [5]
 
 
-def test_an_oversize_file_counts_its_base64_length_times_three_quarters_minus_padding():
-    big = _b64(b"x" * 100)
-    assert big.endswith("=")
-    parts = extract_file_parts_from_images([f"data:image/png;base64,{big}"], size_limit=10)
-    assert [(part.oversize, part.size) for part in parts] == [(True, 100)]
-
-
-def test_a_file_over_the_limit_found_after_decoding_counts_its_decoded_bytes():
-    parts = extract_file_parts_from_messages(_msgs({"type": "file", "file": {"file_data": _b64(b"abc")}}), 2)
-    assert [(part.oversize, part.size) for part in parts] == [(True, 3)]
+@pytest.mark.parametrize(
+    "raw, size_limit",
+    [(b"x" * 100, 10), (b"abc", 2)],
+    ids=["over the limit by its base64 length", "over the limit once decoded"],
+)
+def test_a_file_over_the_size_limit_counts_zero_bytes(raw, size_limit):
+    parts = extract_file_parts_from_images([f"data:image/png;base64,{_b64(raw)}"], size_limit=size_limit)
+    assert [(part.oversize, part.size) for part in parts] == [(True, 0)]
 
 
 def test_a_file_sent_by_url_counts_zero_bytes():

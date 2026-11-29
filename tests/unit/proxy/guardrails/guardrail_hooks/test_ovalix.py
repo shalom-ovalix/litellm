@@ -1919,6 +1919,44 @@ async def test_the_file_size_limit_comes_from_the_caps(inputs, input_type):
 
 
 @pytest.mark.asyncio
+async def test_a_file_over_the_size_limit_is_sent_oversize_instead_of_tripping_an_equal_call_size_cap():
+    """By default the file and call size limits are equal, so a file counted at its size always hit the call size
+    cap first and never reached the tracker's large-file handling."""
+    big_pdf: Final = "data:application/pdf;base64," + base64.b64encode(b"x" * 17).decode()
+    attachment: Final = {"type": "file", "file": {"filename": "big.pdf", "file_data": big_pdf}}
+    inputs: Final = GenericGuardrailAPIInputs(
+        texts=["summarize this"],
+        structured_messages=[{"role": "user", "content": [attachment, {"type": "text", "text": "summarize this"}]}],
+    )
+
+    result, bodies = await _apply_capped(
+        _caps(file_size_bytes=16, call_size_bytes=16, hit_behavior="block"),
+        inputs,
+        verdict=lambda body: _STOP if body.get("cap_hit") else _ALLOW,
+    )
+
+    assert result == inputs
+    assert [(body["item_kind"], body.get("oversize"), body.get("cap_hit")) for body in bodies] == [
+        ("file", True, None),
+        ("message", None, None),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_file_within_the_size_limit_counts_its_decoded_bytes_toward_the_call_size():
+    pdf: Final = "data:application/pdf;base64," + base64.b64encode(b"x" * 16).decode()
+    attachment: Final = {"type": "file", "file": {"filename": "a.pdf", "file_data": pdf}}
+    inputs: Final = GenericGuardrailAPIInputs(
+        texts=["summarize this"],
+        structured_messages=[{"role": "user", "content": [attachment, {"type": "text", "text": "summarize this"}]}],
+    )
+
+    _, bodies = await _apply_capped(_caps(file_size_bytes=16, call_size_bytes=16, hit_behavior="allow"), inputs)
+
+    assert [(body["item_kind"], body.get("cap_hit")) for body in bodies] == [("message", "call_size")]
+
+
+@pytest.mark.asyncio
 async def test_over_a_cap_under_block_only_the_newest_message_is_sent_flagged_and_the_call_is_blocked():
     raised, bodies = await _apply_capped(
         _caps(messages_per_call=2, hit_behavior="block"),
