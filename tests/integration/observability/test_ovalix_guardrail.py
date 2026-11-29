@@ -240,12 +240,12 @@ def _send(rig: Rig, endpoint: str, key: str, text: str, extra: dict[str, JsonVal
     return _post(rig, endpoint, key, text, extra)
 
 
-def _checkpoint_bodies(rig: Rig) -> list[dict[str, object]]:
-    return [json.loads(request.body) for request in rig.tracker.drain() if urlsplit(request.target).path == CHECKPOINT]
-
-
 def _checkpoint_actors(rig: Rig) -> list[object]:
-    return [body["actor"] for body in _checkpoint_bodies(rig)]
+    return [
+        json.loads(request.body)["actor"]
+        for request in rig.tracker.drain()
+        if urlsplit(request.target).path == CHECKPOINT
+    ]
 
 
 def _key_actor(key: str) -> str:
@@ -261,9 +261,7 @@ def test_a_prompt_from_a_key_with_no_user_is_inspected(rig: Rig, endpoint: str, 
 
     assert response.status_code == 400 and DENIAL in response.text, response.text
     assert rig.provider.drain() == ()
-    assert [(body["actor"], body["identity_source"]) for body in _checkpoint_bodies(rig)] == [
-        (_key_actor(rig.keys.no_user), "api-key")
-    ]
+    assert _checkpoint_actors(rig) == [_key_actor(rig.keys.no_user)]
 
 
 @pytest.mark.parametrize(
@@ -298,13 +296,11 @@ def test_a_name_from_a_key_with_no_user_reaches_the_provider_anonymized(rig: Rig
 def test_the_actor_is_the_key_users_email_then_their_id(rig: Rig) -> None:
     by_id: Final = _send(rig, "/v1/chat/completions", rig.keys.with_user_id, f"hello {uuid.uuid4()}")
     assert by_id.status_code == 200, by_id.text
-    assert [(body["actor"], body["identity_source"]) for body in _checkpoint_bodies(rig)] == [
-        (rig.keys.user_id, "user-id")
-    ]
+    assert _checkpoint_actors(rig) == [rig.keys.user_id]
 
     by_email: Final = _send(rig, "/v1/chat/completions", rig.keys.with_email, f"hello {uuid.uuid4()}")
     assert by_email.status_code == 200, by_email.text
-    assert [(body["actor"], body["identity_source"]) for body in _checkpoint_bodies(rig)] == [(rig.keys.email, "email")]
+    assert _checkpoint_actors(rig) == [rig.keys.email]
 
 
 @pytest.mark.parametrize("endpoint", ENDPOINTS)

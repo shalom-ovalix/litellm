@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Literal, NamedTuple, TypeVar
+from typing import TYPE_CHECKING, Final, Literal, TypeVar
 
 import httpx
 from pydantic import TypeAdapter
@@ -86,19 +86,12 @@ _TOOL_RESULT_BLOCK_ESCALATION_REASON: Final = (
 )
 _KEY_HASH_PREFIX_CHARS: Final = 12
 _SHA256_HEX_DIGEST: Final = re.compile(r"[0-9a-f]{64}")
-
-
-class _Identity(NamedTuple):
-    identifier: str
-    source: str
-
-
 _NAMED_IDENTITY_FIELDS: Final = (
-    ("user_api_key_user_email", "email"),
-    ("user_api_key_user_id", "user-id"),
-    ("user_api_key_end_user_id", "end-user-id"),
+    "user_api_key_user_email",
+    "user_api_key_user_id",
+    "user_api_key_end_user_id",
 )
-_UNKNOWN_IDENTITY: Final = _Identity("unknown", "unknown")
+_UNKNOWN_ACTOR: Final = "unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,7 +99,6 @@ class _Caller:
     """Who a checkpoint request is on behalf of."""
 
     actor: str
-    identity_source: str
     session_id: str
 
 
@@ -271,11 +263,11 @@ def _stripped(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _named_identities(metadata: Mapping[str, object]) -> Iterator[_Identity]:
-    for field, source in _NAMED_IDENTITY_FIELDS:
+def _named_identities(metadata: Mapping[str, object]) -> Iterator[str]:
+    for field in _NAMED_IDENTITY_FIELDS:
         value = _stripped(metadata.get(field))
         if value:
-            yield _Identity(value, source)
+            yield value
 
 
 def _key_hash_prefix(key_hash: str) -> str:
@@ -286,7 +278,7 @@ def _key_hash_prefix(key_hash: str) -> str:
     return digest[:_KEY_HASH_PREFIX_CHARS]
 
 
-def _resolve_identity(data: Mapping[str, object]) -> _Identity:
+def _resolve_identity(data: Mapping[str, object]) -> str:
     """The request's actor: the key's user email, user id, end-user id or key hash, whichever is set first."""
     metadata: Final = _mapping_or_empty(data.get("metadata") or data.get("litellm_metadata"))
     named: Final = next(_named_identities(metadata), None)
@@ -294,8 +286,8 @@ def _resolve_identity(data: Mapping[str, object]) -> _Identity:
         return named
     key_hash: Final = _stripped(metadata.get("user_api_key_hash"))
     if key_hash:
-        return _Identity(f"api-key:{_key_hash_prefix(key_hash)}", "api-key")
-    return _UNKNOWN_IDENTITY
+        return f"api-key:{_key_hash_prefix(key_hash)}"
+    return _UNKNOWN_ACTOR
 
 
 class _CustomGuardrailOptions(TypedDict, total=False, extra_items=object):
@@ -456,7 +448,7 @@ class OvalixGuardrail(CustomGuardrail):
         # string (email, user id, end-user id, key hash prefix, or "unknown") into a compact, fixed-length, consistent
         # key. It is not a privacy/security measure and the actor value is not sensitive,
         # so a plain SHA-256 (truncated) is sufficient; no salting/KDF is needed here.
-        actor_id: Final = _resolve_identity(data).identifier.encode()
+        actor_id: Final = _resolve_identity(data).encode()
         normalized_actor_id: Final = hashlib.sha256(actor_id).hexdigest()[:8]
         return normalized_actor_id
 
@@ -528,7 +520,6 @@ class OvalixGuardrail(CustomGuardrail):
             "application_id": application_id,
             "checkpoint_id": checkpoint_id,
             "actor": caller.actor,
-            "identity_source": caller.identity_source,
             "session_id": caller.session_id,
             "data_type": data_type,
             "data": data,
@@ -676,8 +667,7 @@ class OvalixGuardrail(CustomGuardrail):
         input_type: Literal["request", "response"],
         logging_obj: "LiteLLMLoggingObj | None" = None,
     ) -> GenericGuardrailAPIInputs:
-        identity: Final = _resolve_identity(request_data)
-        caller: Final = _Caller(identity.identifier, identity.source, self._get_session_id(request_data))
+        caller: Final = _Caller(_resolve_identity(request_data), self._get_session_id(request_data))
         is_response: Final = input_type == "response"
         routes: Final = self._routes(is_response)
         if not (routes.file or routes.tool_call or routes.tool_result):

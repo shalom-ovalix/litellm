@@ -130,7 +130,7 @@ def _guardrail_kwargs():
     }
 
 
-_CALLER: Final = _Caller(actor="actor", identity_source="user-id", session_id="sess")
+_CALLER: Final = _Caller(actor="actor", session_id="sess")
 
 
 def test_static_mode_requires_a_checkpoint():
@@ -264,7 +264,7 @@ class TestOvalixGuardrail:
                     data_type="TEXT",
                     data={"content": "hello"},
                     checkpoint_id="pre-1",
-                    caller=_Caller(actor="a1b2c3d4", identity_source="user-id", session_id="session-1"),
+                    caller=_Caller(actor="a1b2c3d4", session_id="session-1"),
                     tag=_ItemTag(ItemKind.MESSAGE),
                 )
 
@@ -276,7 +276,6 @@ class TestOvalixGuardrail:
             assert body["application_id"] == "app-1"
             assert body["checkpoint_id"] == "pre-1"
             assert body["actor"] == "a1b2c3d4"
-            assert body["identity_source"] == "user-id"
             assert body["session_id"] == "session-1"
             assert body["data_type"] == "TEXT"
             assert body["data"] == {"content": "hello"}
@@ -984,12 +983,12 @@ async def _sent_identity(request_data):
         await g.apply_guardrail(
             inputs=GenericGuardrailAPIInputs(texts=["hi"]), request_data=request_data, input_type="request"
         )
-    return seen["body"]["actor"], seen["body"]["identity_source"], seen["body"]["session_id"].split("_", 1)[0]
+    return seen["body"]["actor"], seen["body"]["session_id"].split("_", 1)[0]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "metadata, actor, identity_source",
+    "metadata, actor",
     [
         (
             {
@@ -999,15 +998,13 @@ async def _sent_identity(request_data):
                 "user_api_key_hash": _KEY_HASH,
             },
             "a@b.com",
-            "email",
         ),
         (
             {"user_api_key_user_id": "uid-1", "user_api_key_end_user_id": "cust-1", "user_api_key_hash": _KEY_HASH},
             "uid-1",
-            "user-id",
         ),
-        ({"user_api_key_end_user_id": "cust-1", "user_api_key_hash": _KEY_HASH}, "cust-1", "end-user-id"),
-        ({"user_api_key_hash": _KEY_HASH}, "api-key:0123456789ab", "api-key"),
+        ({"user_api_key_end_user_id": "cust-1", "user_api_key_hash": _KEY_HASH}, "cust-1"),
+        ({"user_api_key_hash": _KEY_HASH}, "api-key:0123456789ab"),
         (
             {
                 "user_api_key_user_email": "",
@@ -1016,38 +1013,37 @@ async def _sent_identity(request_data):
                 "user_api_key_hash": "",
             },
             "unknown",
-            "unknown",
         ),
     ],
 )
-async def test_actor_is_the_first_user_field_set_and_names_its_source(metadata, actor, identity_source):
+async def test_actor_is_the_first_user_field_set(metadata, actor):
     sent: Final = await _sent_identity({"litellm_metadata": metadata})
 
-    assert sent[:2] == (actor, identity_source)
+    assert sent[0] == actor
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "metadata, actor, identity_source",
+    "metadata, actor",
     [
-        ({"user_api_key_user_email": " a@b.com "}, "a@b.com", "email"),
-        ({"user_api_key_user_email": "  ", "user_api_key_user_id": " uid-1 "}, "uid-1", "user-id"),
-        ({"user_api_key_end_user_id": "\t", "user_api_key_hash": f" {_KEY_HASH} "}, "api-key:0123456789ab", "api-key"),
-        ({"user_api_key_user_email": " ", "user_api_key_hash": "  "}, "unknown", "unknown"),
+        ({"user_api_key_user_email": " a@b.com "}, "a@b.com"),
+        ({"user_api_key_user_email": "  ", "user_api_key_user_id": " uid-1 "}, "uid-1"),
+        ({"user_api_key_end_user_id": "\t", "user_api_key_hash": f" {_KEY_HASH} "}, "api-key:0123456789ab"),
+        ({"user_api_key_user_email": " ", "user_api_key_hash": "  "}, "unknown"),
     ],
 )
-async def test_identity_values_are_stripped_and_a_blank_one_counts_as_unset(metadata, actor, identity_source):
+async def test_identity_values_are_stripped_and_a_blank_one_counts_as_unset(metadata, actor):
     sent: Final = await _sent_identity({"metadata": metadata})
 
-    assert sent[:2] == (actor, identity_source)
+    assert sent[0] == actor
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("unhashed", ["custom-auth-secret-key", "hashed-jwt-" + "f" * 64])
 async def test_an_unhashed_key_is_hashed_before_it_becomes_the_actor(unhashed):
-    actor, identity_source, _ = await _sent_identity({"metadata": {"user_api_key_hash": unhashed}})
+    actor, _ = await _sent_identity({"metadata": {"user_api_key_hash": unhashed}})
 
-    assert identity_source == "api-key"
+    assert actor.startswith("api-key:")
     assert actor.removeprefix("api-key:") not in unhashed
     assert len(actor.removeprefix("api-key:")) == 12
     assert actor == (await _sent_identity({"metadata": {"user_api_key_hash": unhashed}}))[0]
@@ -1069,8 +1065,8 @@ async def test_session_follows_the_resolved_actor_not_the_key():
         {"metadata": {"user_api_key_hash": _KEY_HASH, "user_api_key_end_user_id": "cust-1"}}
     )
 
-    assert key_only[2] == same_key_again[2]
-    assert end_user_on_that_key[2] != key_only[2]
+    assert key_only[1] == same_key_again[1]
+    assert end_user_on_that_key[1] != key_only[1]
 
 
 def _recording_post(mapping_fn=lambda body: _ALLOW):
