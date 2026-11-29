@@ -2,7 +2,9 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from litellm._logging import verbose_proxy_logger
 
 from .base import GuardrailConfigModel
 
@@ -50,6 +52,19 @@ class OvalixGuardrailConfigModel(GuardrailConfigModel):
             "holding back each text's last 512 characters until the next check or the end of the stream."
         ),
     )
+
+    @field_validator("streaming_transform_mode", mode="before")
+    @classmethod
+    def _unset_an_unknown_streaming_transform_mode(cls, value: object) -> object:
+        """LitellmParams mixes this field into every guardrail's config, so an unknown value is left unset with a
+        warning instead of failing the whole guardrail.
+        """
+        if value is None or value in ("block_only", "incremental_diff"):
+            return value
+        verbose_proxy_logger.warning(
+            "Ignoring streaming_transform_mode=%.100r, which is neither 'block_only' nor 'incremental_diff'", value
+        )
+        return None
 
     @staticmethod
     def ui_friendly_name() -> str:

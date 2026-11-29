@@ -31,7 +31,7 @@ from litellm.proxy.guardrails.guardrail_hooks.ovalix.ovalix_caps import (
 )
 from litellm.proxy.guardrails.guardrail_hooks.ovalix.ovalix_extraction import FilePart
 from litellm.proxy.guardrails.guardrail_registry import InMemoryGuardrailHandler
-from litellm.types.guardrails import GuardrailEventHooks
+from litellm.types.guardrails import GuardrailEventHooks, LitellmParams
 from litellm.types.utils import GenericGuardrailAPIInputs
 
 
@@ -2406,6 +2406,38 @@ def test_configured_streaming_settings_become_guardrail_attributes(monkeypatch):
 def test_a_streaming_sampling_rate_below_one_is_rejected_at_startup(monkeypatch):
     with pytest.raises(ValueError, match="streaming_sampling_rate"):
         _initialized(_streaming_params(streaming_sampling_rate=0), monkeypatch)
+
+
+@pytest.mark.parametrize(
+    "configured, validated",
+    [
+        ("block_only", "block_only"),
+        ("incremental_diff", "incremental_diff"),
+        (None, None),
+        ("INCREMENTAL_DIFF", None),
+        (["incremental_diff"], None),
+    ],
+)
+def test_any_guardrails_params_keep_a_known_streaming_transform_mode_and_leave_any_other_unset(configured, validated):
+    params: Final = LitellmParams(
+        guardrail="generic_guardrail_api", mode="pre_call", streaming_transform_mode=configured
+    )
+
+    assert params.streaming_transform_mode == validated
+
+
+def test_another_guardrail_with_an_unknown_streaming_transform_mode_still_loads(guardrail_handler):
+    guardrail: Final = _loaded_from_config(
+        guardrail_handler,
+        {
+            "guardrail": "generic_guardrail_api",
+            "mode": "pre_call",
+            "api_base": "https://guard.test",
+            "streaming_transform_mode": "INCREMENTAL_DIFF",
+        },
+    )
+
+    assert guardrail.streaming_transform_mode == "block_only"
 
 
 async def _response_bodies_and_result(inputs, request_data, verdict=lambda body: _ALLOW):
