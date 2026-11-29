@@ -261,6 +261,11 @@ def _tool_content_and_input(raw_arguments: object) -> tuple[str, Mapping[str, ob
     return _json_or_str(raw_arguments), arguments if arguments is not None else _NO_TOOL_INPUT
 
 
+def tool_call_id(tool_call: object) -> str | None:
+    """The call's `id`, or the `call_id` a Responses API call carries."""
+    return str_or_none(_tool_call_field(tool_call, "id")) or str_or_none(_tool_call_field(tool_call, "call_id"))
+
+
 def tool_call_to_tool_data(tool_call: object) -> Mapping[str, object] | None:
     function: Final = _tool_call_field(tool_call, "function")
     name: Final = _tool_call_field(function, "name")

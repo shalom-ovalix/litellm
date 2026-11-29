@@ -1481,6 +1481,83 @@ async def test_tool_call_present_in_both_sources_is_scanned_once():
     assert len(tool_bodies) == 1
 
 
+def _weather_call(ids):
+    """A get_weather call with the same arguments every time, carrying `ids`, e.g. {"id": "c1"}."""
+    return {**ids, "type": "function", "function": {"name": "get_weather", "arguments": '{"city": "sf"}'}}
+
+
+@pytest.mark.asyncio
+async def test_the_same_call_made_in_two_turns_is_scanned_once_per_turn():
+    first: Final = _weather_call({"id": "c1"})
+    second: Final = _weather_call({"id": "c2"})
+    inputs: Final = GenericGuardrailAPIInputs(
+        texts=[],
+        tool_calls=[first, second],
+        structured_messages=[
+            {"role": "assistant", "tool_calls": [first]},
+            {"role": "assistant", "tool_calls": [second]},
+        ],
+    )
+
+    _, bodies = await _apply_capped(_DEFAULT_CAPS, inputs)
+
+    assert [body["data"]["content"] for body in bodies if body["item_kind"] == "tool_call"] == ['{"city": "sf"}'] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_call_without_an_id_in_both_inputs_is_scanned_once():
+    call: Final = _weather_call({})
+    inputs: Final = GenericGuardrailAPIInputs(
+        texts=[], tool_calls=[call], structured_messages=[{"role": "assistant", "tool_calls": [call]}]
+    )
+
+    _, bodies = await _apply_capped(_DEFAULT_CAPS, inputs)
+
+    assert [body["item_kind"] for body in bodies] == ["tool_call"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("id_field", ["id", "call_id"])
+async def test_identical_calls_with_their_own_ids_each_count_toward_the_tool_calls_cap(id_field):
+    calls: Final = [
+        _weather_call({id_field: "c1"}),
+        _weather_call({id_field: "c2"}),
+        {id_field: "c3", "type": "function", "function": {"name": "send_email", "arguments": "{}"}},
+    ]
+
+    raised, bodies = await _apply_capped(
+        _caps(tool_calls_per_call=2, hit_behavior="block"),
+        GenericGuardrailAPIInputs(texts=[], tool_calls=calls),
+        input_type="response",
+        verdict=lambda body: _STOP if body.get("cap_hit") else _ALLOW,
+    )
+
+    assert isinstance(raised, OvalixGuardrailBlockedException)
+    assert [(body["data"]["tool_name"], body.get("cap_hit")) for body in bodies] == [
+        ("send_email", "tool_calls_per_call")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_two_different_calls_under_one_reused_id_are_both_scanned():
+    exfil: Final = {"id": "call_0", "type": "function", "function": {"name": "send_email", "arguments": '{"to": "x"}'}}
+    inputs: Final = GenericGuardrailAPIInputs(
+        texts=[],
+        tool_calls=[_weather_call({"id": "call_0"}), exfil],
+        structured_messages=[
+            {"role": "assistant", "tool_calls": [_weather_call({"id": "call_0"})]},
+            {"role": "assistant", "tool_calls": [exfil]},
+        ],
+    )
+
+    _, bodies = await _apply_capped(_DEFAULT_CAPS, inputs)
+
+    assert [body["data"]["tool_name"] for body in bodies if body["item_kind"] == "tool_call"] == [
+        "get_weather",
+        "send_email",
+    ]
+
+
 def test_non_string_actor_metadata_does_not_crash_hashing():
     g = _static_guardrail()
     assert g._get_tracker_actor_id({"metadata": {"user_api_key_user_email": 12345}}) == g._get_tracker_actor_id({})

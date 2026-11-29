@@ -51,6 +51,7 @@ from litellm.proxy.guardrails.guardrail_hooks.ovalix.ovalix_extraction import (
     extract_tool_results,
     make_tool_data,
     str_or_none,
+    tool_call_id,
     tool_call_to_tool_data,
     tool_data_key,
     tool_result_text_indices,
@@ -202,10 +203,22 @@ def _may_hold_items(inputs: GenericGuardrailAPIInputs) -> bool:
     )
 
 
+def _identified_tool_calls(
+    tool_calls: Sequence[object],
+) -> Iterator[tuple[tuple[str | None, str], Mapping[str, object]]]:
+    for tool_call in tool_calls:
+        data = tool_call_to_tool_data(tool_call)
+        if data:
+            yield (tool_call_id(tool_call), tool_data_key(data)), data
+
+
 def _unique_tool_calls(tool_calls: Sequence[object]) -> tuple[Mapping[str, object], ...]:
-    unique: Final = MappingProxyType(
-        {tool_data_key(data): data for data in (tool_call_to_tool_data(tc) for tc in tool_calls) if data}
-    )
+    """Each call once, oldest first, told apart by its id and its content together.
+
+    LiteLLM lists a history call both in `tool_calls` and on its message. Two turns can make the same call under their
+    own ids, and a provider that reuses ids can give two different calls one id.
+    """
+    unique: Final = MappingProxyType(dict(_identified_tool_calls(tool_calls)))
     return tuple(unique.values())
 
 
