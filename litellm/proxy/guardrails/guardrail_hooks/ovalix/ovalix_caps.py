@@ -68,8 +68,9 @@ _COUNT_CAPS: Final = (
     (CapLimit.TOOL_RESULTS_PER_CALL, ItemKind.TOOL_RESULT),
 )
 _SIZE_BUDGET_ORDER: Final = (ItemKind.MESSAGE, ItemKind.TOOL_RESULT, ItemKind.TOOL_CALL, ItemKind.FILE)
-# LiteLLM takes rewritten text back only through `texts`, which holds messages; dropped items of any other
-# kind would reach the model untouched, so a trim that drops one becomes a block.
+# A trim blanks out messages only: LiteLLM can't take back a rewritten file or tool call, and a tool result replaced
+# by the placeholder would no longer be the output the agent acts on next, so a trim that would drop an item of any
+# other kind becomes a block.
 _TRIMMABLE_KINDS: Final = frozenset({ItemKind.MESSAGE})
 
 
